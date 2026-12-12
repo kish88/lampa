@@ -1,22 +1,19 @@
-(function () {
+(() => {
     'use strict';
 
-    var PLUGIN_NAME = 'rus_custom_tab';
-    var MENU_TITLE = 'Русское';
+    const PLUGIN_NAME = 'rus_custom_tab';
+    const MENU_TITLE = 'Русское';
 
-    // Автоматически определяем текущий год и дату (YYYY-MM-DD) для отсечки анонсов
-    var now = new Date();
-    var CURRENT_YEAR = now.getFullYear();
-    var TODAY_STR = now.toISOString().split('T')[0];
+    const now = new Date();
+    const CURRENT_YEAR = now.getFullYear();
+    const TODAY_STR = now.toISOString().split('T')[0];
+    const EXCLUDE_TV_GENRES = '10763,10767,10764';
 
-    // Исключаемые жанры ТВ: 10763 (Новости), 10767 (Ток-шоу), 10764 (Реалити-шоу)
-    var EXCLUDE_TV_GENRES = '10763,10767,10764';
-
-    // Конфигурация рядов во вкладке
-    var CATEGORIES = [
+    const CATEGORIES = [
         {
-            title: 'Новинки ' + CURRENT_YEAR + ' (фильмы)',
-            url: 'discover/movie',
+            title: `Новинки ${CURRENT_YEAR} (фильмы)`,
+            endpoint: 'discover/movie',
+            query: `with_origin_country=RU&primary_release_year=${CURRENT_YEAR}&primary_release_date.lte=${TODAY_STR}&sort_by=popularity.desc`,
             params: {
                 with_origin_country: 'RU',
                 primary_release_year: CURRENT_YEAR,
@@ -25,8 +22,9 @@
             }
         },
         {
-            title: 'Новинки ' + CURRENT_YEAR + ' (сериалы)',
-            url: 'discover/tv',
+            title: `Новинки ${CURRENT_YEAR} (сериалы)`,
+            endpoint: 'discover/tv',
+            query: `with_origin_country=RU&first_air_date_year=${CURRENT_YEAR}&first_air_date.lte=${TODAY_STR}&without_genres=${EXCLUDE_TV_GENRES}&sort_by=popularity.desc`,
             params: {
                 with_origin_country: 'RU',
                 first_air_date_year: CURRENT_YEAR,
@@ -37,7 +35,8 @@
         },
         {
             title: 'Популярные российские сериалы',
-            url: 'discover/tv',
+            endpoint: 'discover/tv',
+            query: `with_origin_country=RU&without_genres=${EXCLUDE_TV_GENRES}&sort_by=popularity.desc`,
             params: {
                 with_origin_country: 'RU',
                 without_genres: EXCLUDE_TV_GENRES,
@@ -46,7 +45,8 @@
         },
         {
             title: 'Топ фильмов по рейтингу',
-            url: 'discover/movie',
+            endpoint: 'discover/movie',
+            query: 'with_origin_country=RU&vote_count.gte=20&sort_by=vote_average.desc',
             params: {
                 with_origin_country: 'RU',
                 'vote_count.gte': 20,
@@ -55,7 +55,8 @@
         },
         {
             title: 'Российские мультфильмы',
-            url: 'discover/movie',
+            endpoint: 'discover/movie',
+            query: 'with_origin_country=RU&with_genres=16&sort_by=popularity.desc',
             params: {
                 with_origin_country: 'RU',
                 with_genres: '16',
@@ -65,57 +66,51 @@
     ];
 
     function RusContentComponent(object) {
-        var scroll = new Lampa.Scroll({
+        const network = new Lampa.Reguest();
+        const scroll = new Lampa.Scroll({
             mask: true,
             over: true,
             step: 250
         });
 
-        var items = [];
-        var html = $('<div></div>');
-        var active = 0;
+        let items = [];
+        const html = $('<div></div>');
+        let active = 0;
 
         this.create = function () {
-            var _this = this;
             this.activity.loader(true);
+            const lang = Lampa.Storage.field('tmdb_lang') || 'ru';
 
-            // Запускаем запросы по всем категориям из списка
-            var requests = CATEGORIES.map(function (cat) {
-                return new Promise(function (resolve) {
-                    var queryParams = Object.assign({ page: 1 }, cat.params);
+            const requests = CATEGORIES.map((category) => new Promise((resolve) => {
+                const apiUrl = Lampa.TMDB.api(
+                    `${category.endpoint}?api_key=${Lampa.TMDB.key()}&language=${lang}&page=1&${category.query}`
+                );
 
-                    Lampa.Api.sources.tmdb.get(cat.url, queryParams, function (res) {
-                        resolve({
-                            category: cat,
-                            results: (res && res.results) ? res.results : []
-                        });
-                    }, function () {
-                        resolve({
-                            category: cat,
-                            results: []
-                        });
-                    });
-                });
-            });
+                network.silent(
+                    apiUrl,
+                    (res) => resolve({ category, results: res?.results || [] }),
+                    () => resolve({ category, results: [] })
+                );
+            }));
 
-            Promise.all(requests).then(function (responses) {
-                _this.activity.loader(false);
+            Promise.all(requests).then((responses) => {
+                this.activity.loader(false);
 
-                responses.forEach(function (itemData) {
-                    if (itemData.results && itemData.results.length) {
-                        _this.append({
-                            title: itemData.category.title,
-                            results: itemData.results,
-                            url: itemData.category.url,
-                            params: itemData.category.params
+                responses.forEach(({ category, results }) => {
+                    if (results.length > 0) {
+                        this.append({
+                            title: category.title,
+                            results,
+                            url: category.endpoint,
+                            params: category.params
                         });
                     }
                 });
 
-                if (!items.length) {
-                    var empty = new Lampa.Empty();
+                if (items.length === 0) {
+                    const empty = new Lampa.Empty();
                     html.append(empty.render());
-                    _this.start = empty.start;
+                    this.start = empty.start;
                 }
 
                 Lampa.Controller.enable('content');
@@ -125,16 +120,16 @@
         };
 
         this.append = function (element) {
-            var item = new Lampa.InteractionLine(element, {
+            const item = new Lampa.InteractionLine(element, {
                 url: element.url,
                 card_events: {
-                    onMenu: function () {},
-                    onEnter: function (card, data) {
+                    onMenu: () => {},
+                    onEnter: (card, data) => {
                         Lampa.Activity.push({
                             url: '',
                             component: 'full',
                             id: data.id,
-                            method: element.url.indexOf('tv') !== -1 ? 'tv' : 'movie',
+                            method: element.url.includes('tv') ? 'tv' : 'movie',
                             card: data,
                             source: 'tmdb'
                         });
@@ -143,12 +138,11 @@
             });
 
             item.create();
-            item.onDown = this.down.bind(this);
-            item.onUp = this.up.bind(this);
-            item.onBack = this.back.bind(this);
+            item.onDown = () => this.down();
+            item.onUp = () => this.up();
+            item.onBack = () => this.back();
 
-            // Передача всех параметров фильтрации при открытии полного списка ("Ещё")
-            item.onMore = function () {
+            item.onMore = () => {
                 Lampa.Activity.push({
                     url: element.url,
                     title: element.title,
@@ -165,10 +159,11 @@
         };
 
         this.down = function () {
-            active++;
-            active = Math.min(active, items.length - 1);
-            items[active].toggle();
-            scroll.update(items[active].render());
+            active = Math.min(active + 1, items.length - 1);
+            if (items[active]) {
+                items[active].toggle();
+                scroll.update(items[active].render());
+            }
         };
 
         this.up = function () {
@@ -176,7 +171,7 @@
             if (active < 0) {
                 active = 0;
                 Lampa.Controller.toggle('head');
-            } else {
+            } else if (items[active]) {
                 items[active].toggle();
                 scroll.update(items[active].render());
             }
@@ -187,33 +182,33 @@
         };
 
         this.start = function () {
-            var _this = this;
             Lampa.Controller.add('content', {
-                toggle: function () {
-                    if (items.length) {
+                toggle: () => {
+                    if (items.length > 0 && items[active]) {
                         items[active].toggle();
                     }
                 },
-                left: function () {
-                    if (window.innerWidth > 585) Lampa.Controller.toggle('menu');
+                left: () => {
+                    if (window.innerWidth > 585) {
+                        Lampa.Controller.toggle('menu');
+                    }
                 },
-                up: function () {
-                    if (active === 0) Lampa.Controller.toggle('head');
-                    else _this.up();
+                up: () => {
+                    if (active === 0) {
+                        Lampa.Controller.toggle('head');
+                    } else {
+                        this.up();
+                    }
                 },
-                down: function () {
-                    _this.down();
-                },
-                back: function () {
-                    _this.back();
-                }
+                down: () => this.down(),
+                back: () => this.back()
             });
 
             Lampa.Controller.toggle('content');
         };
 
-        this.pause = function () {};
-        this.stop = function () {};
+        this.pause = () => {};
+        this.stop = () => {};
 
         this.render = function () {
             html.append(scroll.render());
@@ -221,10 +216,9 @@
         };
 
         this.destroy = function () {
+            network.clear();
             scroll.destroy();
-            for (var i = 0; i < items.length; i++) {
-                items[i].destroy();
-            }
+            items.forEach((item) => item.destroy());
             html.remove();
             items = [];
         };
@@ -236,20 +230,20 @@
 
         Lampa.Component.add(PLUGIN_NAME, RusContentComponent);
 
-        var menuItem = $(
-            '<li class="menu__item selector" data-action="' + PLUGIN_NAME + '">' +
-                '<div class="menu__ico">' +
-                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-                        '<rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>' +
-                        '<line x1="8" y1="21" x2="16" y2="21"></line>' +
-                        '<line x1="12" y1="17" x2="12" y2="21"></line>' +
-                    '</svg>' +
-                '</div>' +
-                '<div class="menu__text">' + MENU_TITLE + '</div>' +
-            '</li>'
-        );
+        const menuItem = $(`
+            <li class="menu__item selector">
+                <div class="menu__ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                        <line x1="8" y1="21" x2="16" y2="21"></line>
+                        <line x1="12" y1="17" x2="12" y2="21"></line>
+                    </svg>
+                </div>
+                <div class="menu__text">${MENU_TITLE}</div>
+            </li>
+        `);
 
-        menuItem.on('hover:enter', function () {
+        menuItem.on('hover:enter', () => {
             Lampa.Activity.push({
                 url: '',
                 title: MENU_TITLE,
@@ -264,7 +258,7 @@
     if (window.appready) {
         startPlugin();
     } else {
-        Lampa.Listener.follow('app', function (e) {
+        Lampa.Listener.follow('app', (e) => {
             if (e.type === 'ready') startPlugin();
         });
     }
