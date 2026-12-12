@@ -4,44 +4,15 @@
     var PLUGIN_NAME = 'rus_custom_tab';
     var MENU_TITLE = 'Русское';
 
-    // Вспомогательная функция копирования объектов (замена Object.assign для ES5)
-    function extendObject(target, source) {
-        var result = {};
-        var key;
-        if (target) {
-            for (key in target) {
-                if (Object.prototype.hasOwnProperty.call(target, key)) {
-                    result[key] = target[key];
-                }
-            }
-        }
-        if (source) {
-            for (key in source) {
-                if (Object.prototype.hasOwnProperty.call(source, key)) {
-                    result[key] = source[key];
-                }
-            }
-        }
-        return result;
-    }
+    // Автоматически определяем текущий год и дату (YYYY-MM-DD) для отсечки анонсов
+    var now = new Date();
+    var CURRENT_YEAR = now.getFullYear();
+    var TODAY_STR = now.toISOString().split('T')[0];
 
-    // Формирование текущей даты в формате YYYY-MM-DD без современных методов
-    function getTodayFormatted() {
-        var now = new Date();
-        var year = now.getFullYear();
-        var month = now.getMonth() + 1;
-        var day = now.getDate();
-
-        var monthStr = month < 10 ? '0' + month : '' + month;
-        var dayStr = day < 10 ? '0' + day : '' + day;
-
-        return year + '-' + monthStr + '-' + dayStr;
-    }
-
-    var CURRENT_YEAR = new Date().getFullYear();
-    var TODAY_STR = getTodayFormatted();
+    // Исключаемые жанры ТВ: 10763 (Новости), 10767 (Ток-шоу), 10764 (Реалити-шоу)
     var EXCLUDE_TV_GENRES = '10763,10767,10764';
 
+    // Конфигурация рядов во вкладке
     var CATEGORIES = [
         {
             title: 'Новинки ' + CURRENT_YEAR + ' (фильмы)',
@@ -108,66 +79,47 @@
             var _this = this;
             this.activity.loader(true);
 
-            var total = CATEGORIES.length;
-            var completed = 0;
-            var resultsBuffer = new Array(total);
+            // Запускаем запросы по всем категориям из списка
+            var requests = CATEGORIES.map(function (cat) {
+                return new Promise(function (resolve) {
+                    var queryParams = Object.assign({ page: 1 }, cat.params);
 
-            function onAllRequestsFinished() {
+                    Lampa.Api.sources.tmdb.get(cat.url, queryParams, function (res) {
+                        resolve({
+                            category: cat,
+                            results: (res && res.results) ? res.results : []
+                        });
+                    }, function () {
+                        resolve({
+                            category: cat,
+                            results: []
+                        });
+                    });
+                });
+            });
+
+            Promise.all(requests).then(function (responses) {
                 _this.activity.loader(false);
 
-                for (var j = 0; j < resultsBuffer.length; j++) {
-                    var entry = resultsBuffer[j];
-                    if (entry && entry.results && entry.results.length > 0) {
+                responses.forEach(function (itemData) {
+                    if (itemData.results && itemData.results.length) {
                         _this.append({
-                            title: entry.category.title,
-                            results: entry.results,
-                            url: entry.category.url,
-                            params: entry.category.params
+                            title: itemData.category.title,
+                            results: itemData.results,
+                            url: itemData.category.url,
+                            params: itemData.category.params
                         });
                     }
-                }
+                });
 
-                if (items.length === 0) {
+                if (!items.length) {
                     var empty = new Lampa.Empty();
                     html.append(empty.render());
                     _this.start = empty.start;
                 }
 
                 Lampa.Controller.enable('content');
-            }
-
-            // Параллельная загрузка категорий через замыкание без Promise.all
-            for (var i = 0; i < total; i++) {
-                (function (index) {
-                    var cat = CATEGORIES[index];
-                    var queryParams = extendObject({ page: 1 }, cat.params);
-
-                    Lampa.Api.sources.tmdb.get(
-                        cat.url,
-                        queryParams,
-                        function (res) {
-                            resultsBuffer[index] = {
-                                category: cat,
-                                results: (res && res.results) ? res.results : []
-                            };
-                            completed++;
-                            if (completed === total) {
-                                onAllRequestsFinished();
-                            }
-                        },
-                        function () {
-                            resultsBuffer[index] = {
-                                category: cat,
-                                results: []
-                            };
-                            completed++;
-                            if (completed === total) {
-                                onAllRequestsFinished();
-                            }
-                        }
-                    );
-                })(i);
-            }
+            });
 
             return this.render();
         };
@@ -195,6 +147,7 @@
             item.onUp = this.up.bind(this);
             item.onBack = this.back.bind(this);
 
+            // Передача всех параметров фильтрации при открытии полного списка ("Ещё")
             item.onMore = function () {
                 Lampa.Activity.push({
                     url: element.url,
@@ -213,13 +166,9 @@
 
         this.down = function () {
             active++;
-            if (active >= items.length) {
-                active = items.length - 1;
-            }
-            if (items[active]) {
-                items[active].toggle();
-                scroll.update(items[active].render());
-            }
+            active = Math.min(active, items.length - 1);
+            items[active].toggle();
+            scroll.update(items[active].render());
         };
 
         this.up = function () {
@@ -227,7 +176,7 @@
             if (active < 0) {
                 active = 0;
                 Lampa.Controller.toggle('head');
-            } else if (items[active]) {
+            } else {
                 items[active].toggle();
                 scroll.update(items[active].render());
             }
@@ -241,21 +190,16 @@
             var _this = this;
             Lampa.Controller.add('content', {
                 toggle: function () {
-                    if (items.length > 0 && items[active]) {
+                    if (items.length) {
                         items[active].toggle();
                     }
                 },
                 left: function () {
-                    if (window.innerWidth > 585) {
-                        Lampa.Controller.toggle('menu');
-                    }
+                    if (window.innerWidth > 585) Lampa.Controller.toggle('menu');
                 },
                 up: function () {
-                    if (active === 0) {
-                        Lampa.Controller.toggle('head');
-                    } else {
-                        _this.up();
-                    }
+                    if (active === 0) Lampa.Controller.toggle('head');
+                    else _this.up();
                 },
                 down: function () {
                     _this.down();
@@ -321,9 +265,7 @@
         startPlugin();
     } else {
         Lampa.Listener.follow('app', function (e) {
-            if (e.type === 'ready') {
-                startPlugin();
-            }
+            if (e.type === 'ready') startPlugin();
         });
     }
 })();
