@@ -2,107 +2,37 @@
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const MENU_TITLE = 'НАШЕ';
-
-    const now = new Date();
-    const CURRENT_YEAR = now.getFullYear();
-    const TODAY_STR = now.toISOString().split('T')[0];
+    const MENU_TITLE = 'Русское';
     const EXCLUDE_TV_GENRES = '10763,10767,10764';
 
     // ID российских онлайн-кинотеатров (Networks) в базе TMDB:
     // 2493 — START, 2859 — PREMIER, 3923 — Иви, 3827 — КиноПоиск, 3871 — Wink, 4085 — KION
-    const CATEGORIES = [
-        {
-            title: `Новинки ${CURRENT_YEAR} (фильмы)`,
-            endpoint: 'discover/movie',
-            query: `with_origin_country=RU&primary_release_year=${CURRENT_YEAR}&primary_release_date.lte=${TODAY_STR}&sort_by=popularity.desc`,
-            params: {
-                with_origin_country: 'RU',
-                primary_release_year: CURRENT_YEAR,
-                'primary_release_date.lte': TODAY_STR,
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: `Новинки ${CURRENT_YEAR} (сериалы)`,
-            endpoint: 'discover/tv',
-            query: `with_origin_country=RU&first_air_date_year=${CURRENT_YEAR}&first_air_date.lte=${TODAY_STR}&without_genres=${EXCLUDE_TV_GENRES}&sort_by=popularity.desc`,
-            params: {
-                with_origin_country: 'RU',
-                first_air_date_year: CURRENT_YEAR,
-                'first_air_date.lte': TODAY_STR,
-                without_genres: EXCLUDE_TV_GENRES,
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Сериалы START',
-            endpoint: 'discover/tv',
-            query: 'with_networks=2493&sort_by=popularity.desc',
-            params: {
-                with_networks: '2493',
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Сериалы PREMIER',
-            endpoint: 'discover/tv',
-            query: 'with_networks=2859&sort_by=popularity.desc',
-            params: {
-                with_networks: '2859',
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Сериалы КиноПоиск',
-            endpoint: 'discover/tv',
-            query: 'with_networks=3827&sort_by=popularity.desc',
-            params: {
-                with_networks: '3827',
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Сериалы Иви',
-            endpoint: 'discover/tv',
-            query: 'with_networks=3923&sort_by=popularity.desc',
-            params: {
-                with_networks: '3923',
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Сериалы Wink и KION',
-            endpoint: 'discover/tv',
-            query: 'with_networks=3871|4085&sort_by=popularity.desc',
-            params: {
-                with_networks: '3871|4085',
-                sort_by: 'popularity.desc'
-            }
-        },
-        {
-            title: 'Топ фильмов по рейтингу',
-            endpoint: 'discover/movie',
-            query: 'with_origin_country=RU&vote_count.gte=20&sort_by=vote_average.desc',
-            params: {
-                with_origin_country: 'RU',
-                'vote_count.gte': 20,
-                sort_by: 'vote_average.desc'
-            }
-        },
-        {
-            title: 'Российские мультфильмы',
-            endpoint: 'discover/movie',
-            query: 'with_origin_country=RU&with_genres=16&sort_by=popularity.desc',
-            params: {
-                with_origin_country: 'RU',
-                with_genres: '16',
-                sort_by: 'popularity.desc'
-            }
-        }
-    ];
+    function getCategories() {
+        // Дата берётся по часам устройства при каждом открытии вкладки
+        const now = new Date();
+        const year = now.getFullYear();
+        const pad = (n) => String(n).padStart(2, '0');
+        const today = `${year}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
-    function RusContentComponent(object) {
+        const movies = (title, query) => ({ title, method: 'movie', url: `discover/movie?${query}` });
+        const series = (title, query) => ({ title, method: 'tv', url: `discover/tv?${query}` });
+
+        return [
+            movies(`Новинки ${year} (фильмы)`,
+                `with_origin_country=RU&primary_release_year=${year}&primary_release_date.lte=${today}&sort_by=popularity.desc`),
+            series(`Новинки ${year} (сериалы)`,
+                `with_origin_country=RU&first_air_date_year=${year}&first_air_date.lte=${today}&without_genres=${EXCLUDE_TV_GENRES}&sort_by=popularity.desc`),
+            series('Сериалы START', 'with_networks=2493&sort_by=popularity.desc'),
+            series('Сериалы PREMIER', 'with_networks=2859&sort_by=popularity.desc'),
+            series('Сериалы КиноПоиск', 'with_networks=3827&sort_by=popularity.desc'),
+            series('Сериалы Иви', 'with_networks=3923&sort_by=popularity.desc'),
+            series('Сериалы Wink и KION', 'with_networks=3871|4085&sort_by=popularity.desc'),
+            movies('Топ фильмов по рейтингу', 'with_origin_country=RU&vote_count.gte=20&sort_by=vote_average.desc'),
+            movies('Российские мультфильмы', 'with_origin_country=RU&with_genres=16&sort_by=popularity.desc')
+        ];
+    }
+
+    function RusContentComponent() {
         const network = new Lampa.Reguest();
         const scroll = new Lampa.Scroll({
             mask: true,
@@ -111,46 +41,47 @@
         });
 
         let items = [];
-        const html = $('<div></div>');
         let active = 0;
 
         this.create = function () {
             this.activity.loader(true);
             const lang = Lampa.Storage.field('tmdb_lang') || 'ru';
 
-            const requests = CATEGORIES.map((category) => new Promise((resolve) => {
+            const requests = getCategories().map((category) => new Promise((resolve) => {
                 const apiUrl = Lampa.TMDB.api(
-                    `${category.endpoint}?api_key=${Lampa.TMDB.key()}&language=${lang}&page=1&${category.query}`
+                    `${category.url}&api_key=${Lampa.TMDB.key()}&language=${lang}&page=1`
                 );
 
                 network.silent(
                     apiUrl,
-                    (res) => resolve({ category, results: res?.results || [] }),
+                    (res) => resolve({ category, results: (res && res.results) || [] }),
                     () => resolve({ category, results: [] })
                 );
             }));
+
+            scroll.minus();
 
             Promise.all(requests).then((responses) => {
                 this.activity.loader(false);
 
                 responses.forEach(({ category, results }) => {
                     if (results.length > 0) {
-                        this.append({
-                            title: category.title,
-                            results,
-                            url: category.endpoint,
-                            params: category.params
-                        });
+                        this.append(Object.assign({ results }, category));
                     }
                 });
 
                 if (items.length === 0) {
                     const empty = new Lampa.Empty();
-                    html.append(empty.render());
-                    this.start = empty.start;
+                    scroll.append(empty.render());
+                    this.start = empty.start.bind(empty);
                 }
 
                 this.activity.toggle();
+
+                if (Lampa.Layer) {
+                    Lampa.Layer.update(scroll.render());
+                    Lampa.Layer.visible(scroll.render());
+                }
             });
 
             return this.render();
@@ -160,13 +91,12 @@
             const item = new Lampa.InteractionLine(element, {
                 url: element.url,
                 card_events: {
-                    onMenu: () => {},
                     onEnter: (card, data) => {
                         Lampa.Activity.push({
                             url: '',
                             component: 'full',
                             id: data.id,
-                            method: element.url.includes('tv') ? 'tv' : 'movie',
+                            method: element.method,
                             card: data,
                             source: 'tmdb'
                         });
@@ -181,13 +111,11 @@
 
             item.onMore = () => {
                 Lampa.Activity.push({
-                    url: element.url,
+                    url: element.url, // фильтры должны быть прямо в url
                     title: element.title,
                     component: 'category_full',
-                    page: 2,
-                    genres: '',
-                    source: 'tmdb',
-                    params: element.params
+                    page: 1,
+                    source: 'tmdb'
                 });
             };
 
@@ -224,7 +152,7 @@
             Lampa.Controller.add('content', {
                 toggle: () => {
                     Lampa.Controller.collectionSet(scroll.render());
-                    if (items.length > 0 && items[active]) {
+                    if (items[active]) {
                         items[active].toggle();
                         scroll.update(items[active].render(), true);
                     }
@@ -234,13 +162,7 @@
                         Lampa.Controller.toggle('menu');
                     }
                 },
-                up: () => {
-                    if (active === 0) {
-                        Lampa.Controller.toggle('head');
-                    } else {
-                        this.up();
-                    }
-                },
+                up: () => this.up(),
                 down: () => this.down(),
                 back: () => this.back()
             });
@@ -259,7 +181,6 @@
             network.clear();
             scroll.destroy();
             items.forEach((item) => item.destroy());
-            html.remove();
             items = [];
         };
     }
