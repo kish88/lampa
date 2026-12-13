@@ -2,7 +2,7 @@
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const MENU_TITLE = 'Русское';
+    const MENU_TITLE = 'НАШЕ';
 
     const now = new Date();
     const CURRENT_YEAR = now.getFullYear();
