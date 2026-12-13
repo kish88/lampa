@@ -1,5 +1,5 @@
 /*
- * Плагин Lampa: вкладка «Русское», версия 2.1.0
+ * Плагин Lampa: вкладка «Русское», версия 2.3.0
  *
  * Прокрутку, пульт, постеры, рейтинг на карточках, меню по долгому нажатию,
  * кнопку «Ещё» и пустой экран обеспечивает сама Lampa.
@@ -10,7 +10,7 @@
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const VERSION = '2.1.0';
+    const VERSION = '2.3.0';
     const MENU_TITLE = 'Русское';
 
     const ROWS_PER_PORTION = 4;      // сколько рядов грузить за раз
@@ -19,6 +19,9 @@
     const TIMEOUT_MS = 10000;
 
     // Новости, реалити, ток-шоу
+    const CUB_PAGES = 3;             // сколько страниц «сейчас смотрят» из Lampa просматривать
+    const CUB_MIN_CARDS = 5;         // если российских меньше, берём подборку TMDB
+
     const EXCLUDE_TV_GENRES = '10763,10764,10767';
 
     // ID онлайн-кинотеатров (networks) в базе TMDB
@@ -72,11 +75,21 @@
         const russian = 'with_origin_country=RU';
 
         return [
-            movies('Сейчас смотрят: фильмы',
-                `primary_release_date.lte=${today}&sort_by=popularity.desc`),
-            series('Сейчас смотрят: сериалы',
-                // только сериалы, у которых выходили серии за последние две недели
-                `${russian}&air_date.gte=${daysAgo(14)}&air_date.lte=${today}&sort_by=popularity.desc`),
+            // смешанный ряд: фильмы и сериалы по очереди.
+            // Число оценок — замена числу просмотров, которого TMDB не даёт
+            {
+                title: 'Популярное за год',
+                mix: [
+                    movies('', `primary_release_date.gte=${yearAgo}&primary_release_date.lte=${today}&sort_by=vote_count.desc`),
+                    series('', `${russian}&air_date.gte=${yearAgo}&air_date.lte=${today}&sort_by=vote_count.desc`)
+                ]
+            },
+
+            // cub — сначала спросить у Lampa, что смотрят; адрес TMDB остаётся запасным
+            Object.assign(movies('Сейчас смотрят: фильмы',
+                `primary_release_date.lte=${today}&sort_by=popularity.desc`), { cub: 'movie' }),
+            Object.assign(series('Сейчас смотрят: сериалы',
+                `${russian}&air_date.gte=${daysAgo(7)}&air_date.lte=${today}&sort_by=popularity.desc`), { cub: 'tv' }),
 
             movies('Новинки: фильмы',
                 `primary_release_date.gte=${yearAgo}&primary_release_date.lte=${today}&vote_count.gte=1&sort_by=primary_release_date.desc`),
@@ -256,8 +269,8 @@
         const ratings = createRatings();
         let queue = [];
 
-        // Один ряд. Ошибка или пустой ответ не мешают остальным: вернётся null
-        function loadRow(category, done) {
+        // Карточки одной подборки. Ошибка даёт пустой список и не мешает остальным
+        function loadCards(category, done) {
             const lang = Lampa.Storage.field('tmdb_lang') || 'ru';
             const url = Lampa.TMDB.api(
                 `${category.url}&api_key=${Lampa.TMDB.key()}&language=${lang}&page=1`
@@ -267,21 +280,98 @@
                 const results = ((response && response.results) || [])
                     .filter((card) => card.poster_path);
 
-                if (!results.length) return done(null);
+                results.forEach((card) => {
+                    card.source = 'tmdb';
+                    card.method = category.method; // фильм или сериал
+                });
 
-                results.forEach((card) => { card.source = 'tmdb'; });
+                done(results, (response && response.total_pages) || 1);
+            }, () => done([], 1), false, {
+                timeout: TIMEOUT_MS,
+                cache: { life: CACHE_MINUTES }
+            });
+        }
+
+        // Чередует списки: фильм, сериал, фильм, сериал...
+        function interleave(first, second) {
+            const result = [];
+
+            for (let i = 0; i < Math.max(first.length, second.length); i++) {
+                if (first[i]) result.push(first[i]);
+                if (second[i]) result.push(second[i]);
+            }
+
+            return result;
+        }
+
+        // Что сейчас смотрят пользователи Lampa (сервис CUB), только на русском языке оригинала
+        function loadFromLampa(type, done) {
+            const pages = [];
+            let left = CUB_PAGES;
+
+            const collect = () => {
+                if (--left) return;
+
+                const seen = {};
+                done([].concat(...pages).filter((card) => {
+                    if (card.original_language !== 'ru' || !card.poster_path || seen[card.id]) return false;
+
+                    seen[card.id] = true;
+                    card.source = 'tmdb';
+                    card.method = type;
+                    return true;
+                }));
+            };
+
+            for (let page = 1; page <= CUB_PAGES; page++) {
+                const url = `${Lampa.Utils.protocol()}tmdb.${Lampa.Manifest.cub_domain}/`
+                    + `?cat=${type}&sort=now_playing&page=${page}`;
+
+                network.silent(url, (response) => {
+                    pages[page - 1] = (response && response.results) || [];
+                    collect();
+                }, collect, false, {
+                    timeout: TIMEOUT_MS,
+                    cache: { life: CACHE_MINUTES }
+                });
+            }
+        }
+
+        function loadRow(category, done) {
+            const finish = (results, totalPages) => {
+                if (!results.length) return done(null);
 
                 done({
                     title: category.title,
                     url: category.url,
-                    method: category.method,
                     source: 'tmdb',
-                    total_pages: response.total_pages || 1,
+                    total_pages: totalPages,
                     results
                 });
-            }, () => done(null), false, {
-                timeout: TIMEOUT_MS,
-                cache: { life: CACHE_MINUTES }
+            };
+
+            if (category.cub) {
+                return loadFromLampa(category.cub, (results) => {
+                    if (results.length < CUB_MIN_CARDS) return loadCards(category, finish);
+
+                    // другое название, чтобы было видно, откуда взят ряд
+                    category.title = category.title.replace('Сейчас смотрят', 'Смотрят в Lampa');
+                    finish(results, 1);
+                });
+            }
+
+            if (!category.mix) return loadCards(category, finish);
+
+            const lists = [];
+            let left = category.mix.length;
+
+            category.mix.forEach((part, index) => {
+                loadCards(part, (results) => {
+                    lists[index] = results;
+
+                    // у смешанного ряда нет общей страницы «Ещё», поэтому страница одна
+                    if (!--left) finish(interleave(lists[0], lists[1]), 1);
+                });
             });
         }
 
@@ -339,14 +429,14 @@
                         card.use({
                             // постер появился на экране — запрашиваем рейтинг
                             onVisible: () => {
-                                ratings.get(data, row.method, (entry) => showRating(card, entry));
+                                ratings.get(data, data.method, (entry) => showRating(card, entry));
                             },
                             onEnter: () => {
                                 Lampa.Activity.push({
                                     url: '',
                                     component: 'full',
                                     id: data.id,
-                                    method: row.method,
+                                    method: data.method,
                                     card: data,
                                     source: 'tmdb'
                                 });
