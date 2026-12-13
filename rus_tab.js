@@ -9,6 +9,8 @@
     const TODAY_STR = now.toISOString().split('T')[0];
     const EXCLUDE_TV_GENRES = '10763,10767,10764';
 
+    // ID российских онлайн-кинотеатров (Networks) в базе TMDB:
+    // 2493 — START, 2859 — PREMIER, 3923 — Иви, 3827 — КиноПоиск, 3871 — Wink, 4085 — KION
     const CATEGORIES = [
         {
             title: `Новинки ${CURRENT_YEAR} (фильмы)`,
@@ -34,12 +36,47 @@
             }
         },
         {
-            title: 'Популярные российские сериалы',
+            title: 'Сериалы START',
             endpoint: 'discover/tv',
-            query: `with_origin_country=RU&without_genres=${EXCLUDE_TV_GENRES}&sort_by=popularity.desc`,
+            query: 'with_networks=2493&sort_by=popularity.desc',
             params: {
-                with_origin_country: 'RU',
-                without_genres: EXCLUDE_TV_GENRES,
+                with_networks: '2493',
+                sort_by: 'popularity.desc'
+            }
+        },
+        {
+            title: 'Сериалы PREMIER',
+            endpoint: 'discover/tv',
+            query: 'with_networks=2859&sort_by=popularity.desc',
+            params: {
+                with_networks: '2859',
+                sort_by: 'popularity.desc'
+            }
+        },
+        {
+            title: 'Сериалы КиноПоиск',
+            endpoint: 'discover/tv',
+            query: 'with_networks=3827&sort_by=popularity.desc',
+            params: {
+                with_networks: '3827',
+                sort_by: 'popularity.desc'
+            }
+        },
+        {
+            title: 'Сериалы Иви',
+            endpoint: 'discover/tv',
+            query: 'with_networks=3923&sort_by=popularity.desc',
+            params: {
+                with_networks: '3923',
+                sort_by: 'popularity.desc'
+            }
+        },
+        {
+            title: 'Сериалы Wink и KION',
+            endpoint: 'discover/tv',
+            query: 'with_networks=3871|4085&sort_by=popularity.desc',
+            params: {
+                with_networks: '3871|4085',
                 sort_by: 'popularity.desc'
             }
         },
@@ -113,7 +150,7 @@
                     this.start = empty.start;
                 }
 
-                Lampa.Controller.enable('content');
+                this.activity.toggle();
             });
 
             return this.render();
@@ -162,7 +199,7 @@
             active = Math.min(active + 1, items.length - 1);
             if (items[active]) {
                 items[active].toggle();
-                scroll.update(items[active].render());
+                scroll.update(items[active].render(), true);
             }
         };
 
@@ -173,7 +210,7 @@
                 Lampa.Controller.toggle('head');
             } else if (items[active]) {
                 items[active].toggle();
-                scroll.update(items[active].render());
+                scroll.update(items[active].render(), true);
             }
         };
 
@@ -182,10 +219,14 @@
         };
 
         this.start = function () {
+            if (Lampa.Activity.active().activity !== this.activity) return;
+
             Lampa.Controller.add('content', {
                 toggle: () => {
+                    Lampa.Controller.collectionSet(scroll.render());
                     if (items.length > 0 && items[active]) {
                         items[active].toggle();
+                        scroll.update(items[active].render(), true);
                     }
                 },
                 left: () => {
@@ -211,8 +252,7 @@
         this.stop = () => {};
 
         this.render = function () {
-            html.append(scroll.render());
-            return html;
+            return scroll.render();
         };
 
         this.destroy = function () {
