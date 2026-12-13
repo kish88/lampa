@@ -1,5 +1,5 @@
 /*
- * Плагин Lampa: вкладка «Русское», версия 2.4.0
+ * Плагин Lampa: вкладка «Русское», версия 2.5.0
  *
  * Прокрутку, пульт, постеры, рейтинг на карточках, меню по долгому нажатию,
  * кнопку «Ещё» и пустой экран обеспечивает сама Lampa.
@@ -10,7 +10,7 @@
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const VERSION = '2.4.0';
+    const VERSION = '2.5.0';
     const MENU_TITLE = 'Русское';
 
     const ROWS_PER_PORTION = 4;      // сколько рядов грузить за раз
@@ -100,6 +100,13 @@
             series('Высокий рейтинг: сериалы', `${russian}&vote_count.gte=30&sort_by=vote_average.desc`),
 
             ...NETWORKS.map(([title, id]) => series(title, `with_networks=${id}&sort_by=popularity.desc`)),
+
+            // проекты VK и VK Видео (networks 6881 и 8673), вместе с шоу
+            {
+                title: 'VK Видео: сериалы и шоу',
+                method: 'tv',
+                url: 'discover/tv?with_networks=6881|8673&sort_by=popularity.desc'
+            },
 
             movies('Российские мультфильмы', 'with_genres=16&sort_by=popularity.desc')
         ];
