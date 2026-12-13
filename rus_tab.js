@@ -1,15 +1,16 @@
 /*
- * Плагин Lampa: вкладка «Русское», версия 2.0.0
+ * Плагин Lampa: вкладка «Русское», версия 2.1.0
  *
  * Прокрутку, пульт, постеры, рейтинг на карточках, меню по долгому нажатию,
  * кнопку «Ещё» и пустой экран обеспечивает сама Lampa.
- * Здесь только список подборок и загрузка данных.
+ * Здесь только список подборок, загрузка данных и рейтинги КиноПоиска / IMDb.
+ * Для них нужен бесплатный ключ kinopoiskapiunofficial.tech (вводится в настройках).
  */
 (() => {
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const VERSION = '2.0.0';
+    const VERSION = '2.1.0';
     const MENU_TITLE = 'Русское';
 
     const ROWS_PER_PORTION = 4;      // сколько рядов грузить за раз
@@ -28,6 +29,14 @@
         ['Сериалы Иви', '3923'],
         ['Сериалы Wink и KION', '3871|4085']
     ];
+
+    const KEY_SETTING = 'rus_kp_api_key';
+    const RATINGS_STORE = 'rus_kp_ratings';
+    const DAY_MS = 1000 * 60 * 60 * 24;
+    const FOUND_DAYS = 7;            // сколько хранить найденный рейтинг
+    const MISSING_DAYS = 1;          // когда повторно искать ненайденный
+    const MAX_STORED = 1500;
+    const REQUEST_GAP_MS = 300;      // пауза между запросами, чтобы не превысить лимит сервиса
 
     const ICON = `
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -83,11 +92,168 @@
         ];
     }
 
+    /* ---------- Рейтинги КиноПоиска и IMDb ---------- */
+
+    function createRatings() {
+        const network = new Lampa.Reguest();
+        const queue = [];
+        const waiting = {};
+        let timer = null;
+        let blocked = false;         // неверный ключ или кончился дневной лимит
+
+        const readStore = () => Object.assign({}, Lampa.Storage.get(RATINGS_STORE, '{}'));
+
+        function save(id, entry) {
+            const store = readStore();
+            store[id] = entry;
+
+            const ids = Object.keys(store);
+            if (ids.length > MAX_STORED) {
+                ids.sort((a, b) => store[a].time - store[b].time)
+                    .slice(0, ids.length - MAX_STORED)
+                    .forEach((old) => delete store[old]);
+            }
+
+            Lampa.Storage.set(RATINGS_STORE, store);
+        }
+
+        const normalize = (text) => String(text || '')
+            .toLowerCase()
+            .replace(/ё/g, 'е')
+            .replace(/[^a-zа-я0-9]/g, '');
+
+        // Берём только уверенное совпадение: название, год и тип. Иначе лучше без рейтинга, чем чужой
+        function findMatch(items, job) {
+            const titles = [job.title, job.original].map(normalize).filter(Boolean);
+
+            return items.find((item) => {
+                const isSeries = ['TV_SERIES', 'MINI_SERIES', 'TV_SHOW'].indexOf(item.type) >= 0;
+                const names = [item.nameRu, item.nameOriginal, item.nameEn].map(normalize);
+
+                return isSeries === (job.method === 'tv')
+                    && Math.abs(Number(item.year) - job.year) <= 1
+                    && names.some((name) => titles.indexOf(name) >= 0);
+            });
+        }
+
+        function finish(job, entry) {
+            const callbacks = waiting[job.id] || [];
+            delete waiting[job.id];
+            if (entry) callbacks.forEach((callback) => callback(entry));
+        }
+
+        function next() {
+            timer = null;
+
+            const job = queue.shift();
+            const key = String(Lampa.Storage.get(KEY_SETTING, '') || '').trim();
+
+            if (!job || !key || blocked) return;
+
+            const url = 'https://kinopoiskapiunofficial.tech/api/v2.2/films'
+                + `?keyword=${encodeURIComponent(job.title)}&yearFrom=${job.year - 1}&yearTo=${job.year + 1}`;
+
+            network.silent(url, (response) => {
+                const match = findMatch((response && response.items) || [], job);
+                const entry = {
+                    kp: (match && match.ratingKinopoisk) || 0,
+                    imdb: (match && match.ratingImdb) || 0,
+                    time: Date.now()
+                };
+
+                save(job.id, entry);
+                finish(job, entry);
+            }, (error) => {
+                const status = error && error.status;
+
+                if (status === 401 || status === 402) {
+                    blocked = true;
+                    queue.length = 0;
+                    Lampa.Noty.show(status === 401
+                        ? 'КиноПоиск: неверный API-ключ'
+                        : 'КиноПоиск: дневной лимит запросов исчерпан');
+                }
+
+                finish(job, null);   // ошибку не запоминаем, попробуем в другой раз
+            }, false, {
+                timeout: TIMEOUT_MS,
+                headers: { 'X-API-KEY': key }
+            });
+
+            timer = setTimeout(next, REQUEST_GAP_MS);
+        }
+
+        return {
+            get(data, method, callback) {
+                const id = `${method}_${data.id}`;
+                const entry = readStore()[id];
+
+                if (entry) {
+                    const days = entry.kp || entry.imdb ? FOUND_DAYS : MISSING_DAYS;
+                    if (Date.now() - entry.time < days * DAY_MS) return callback(entry);
+                }
+
+                const title = data.title || data.name;
+                const year = parseInt(data.release_date || data.first_air_date, 10);
+
+                if (blocked || !title || !year || !Lampa.Storage.get(KEY_SETTING, '')) return;
+                if (waiting[id]) return waiting[id].push(callback);
+
+                waiting[id] = [callback];
+                queue.push({ id, method, title, year, original: data.original_title || data.original_name });
+
+                if (!timer) next();
+            },
+
+            destroy() {
+                clearTimeout(timer);
+                queue.length = 0;
+                network.clear();
+            }
+        };
+    }
+
+    // Меняет оценку TMDB на постере на КиноПоиск, а если её нет — на IMDb
+    function showRating(card, entry) {
+        const value = entry.kp || entry.imdb;
+        const view = card.html && card.html.querySelector('.card__view');
+
+        if (!value || !view) return;
+
+        let badge = view.querySelector('.card__vote');
+
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.classList.add('card__vote');
+            view.appendChild(badge);
+        }
+
+        badge.textContent = `${entry.kp ? 'КП' : 'IMDb'} ${Number(value).toFixed(1)}`;
+    }
+
+    function addSettings() {
+        Lampa.SettingsApi.addComponent({
+            component: PLUGIN_NAME,
+            name: MENU_TITLE,
+            icon: ICON
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: PLUGIN_NAME,
+            param: { name: KEY_SETTING, type: 'input', values: '', default: '' },
+            field: {
+                name: 'API-ключ КиноПоиска',
+                description: 'Бесплатный ключ с kinopoiskapiunofficial.tech. Без него на постерах оценка TMDB'
+            }
+        });
+    }
+
     /* ---------- Экран ---------- */
 
     function RusContentComponent(object) {
         const network = new Lampa.Reguest();
         const screen = Lampa.Maker.make('Main', object);
+        const ratings = createRatings();
         let queue = [];
 
         // Один ряд. Ошибка или пустой ответ не мешают остальным: вернётся null
@@ -171,6 +337,10 @@
 
                     onInstance: (card, data) => {
                         card.use({
+                            // постер появился на экране — запрашиваем рейтинг
+                            onVisible: () => {
+                                ratings.get(data, row.method, (entry) => showRating(card, entry));
+                            },
                             onEnter: () => {
                                 Lampa.Activity.push({
                                     url: '',
@@ -191,6 +361,7 @@
 
             onDestroy: function () {
                 network.clear();
+                ratings.destroy();
                 queue = [];
             }
         });
@@ -212,6 +383,7 @@
         console.log(PLUGIN_NAME, 'version', VERSION);
 
         Lampa.Component.add(PLUGIN_NAME, RusContentComponent);
+        addSettings();
 
         Lampa.Menu.addButton(ICON, MENU_TITLE, () => {
             Lampa.Activity.push({
