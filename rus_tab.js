@@ -1,5 +1,5 @@
 /*
- * Плагин Lampa: вкладка «Русское», версия 2.3.0
+ * Плагин Lampa: вкладка «Русское», версия 2.4.0
  *
  * Прокрутку, пульт, постеры, рейтинг на карточках, меню по долгому нажатию,
  * кнопку «Ещё» и пустой экран обеспечивает сама Lampa.
@@ -10,7 +10,7 @@
     'use strict';
 
     const PLUGIN_NAME = 'rus_custom_tab';
-    const VERSION = '2.3.0';
+    const VERSION = '2.4.0';
     const MENU_TITLE = 'Русское';
 
     const ROWS_PER_PORTION = 4;      // сколько рядов грузить за раз
@@ -19,8 +19,8 @@
     const TIMEOUT_MS = 10000;
 
     // Новости, реалити, ток-шоу
-    const CUB_PAGES = 3;             // сколько страниц «сейчас смотрят» из Lampa просматривать
-    const CUB_MIN_CARDS = 5;         // если российских меньше, берём подборку TMDB
+    const CUB_PAGES = 10;            // сколько страниц «сейчас смотрят» из Lampa просматривать
+    const ROW_SIZE = 20;             // сколько карточек в ряду «Сейчас смотрят»
 
     const EXCLUDE_TV_GENRES = '10763,10764,10767';
 
@@ -85,7 +85,7 @@
                 ]
             },
 
-            // cub — сначала спросить у Lampa, что смотрят; адрес TMDB остаётся запасным
+            // cub — сначала то, что смотрят в Lampa, остальные места заполняются из TMDB
             Object.assign(movies('Сейчас смотрят: фильмы',
                 `primary_release_date.lte=${today}&sort_by=popularity.desc`), { cub: 'movie' }),
             Object.assign(series('Сейчас смотрят: сериалы',
@@ -351,12 +351,30 @@
             };
 
             if (category.cub) {
-                return loadFromLampa(category.cub, (results) => {
-                    if (results.length < CUB_MIN_CARDS) return loadCards(category, finish);
+                let fromLampa, fromTmdb, totalPages;
 
-                    // другое название, чтобы было видно, откуда взят ряд
-                    category.title = category.title.replace('Сейчас смотрят', 'Смотрят в Lampa');
-                    finish(results, 1);
+                const merge = () => {
+                    if (!fromLampa || !fromTmdb) return; // ждём оба ответа
+
+                    const seen = {};
+                    const results = fromLampa.concat(fromTmdb).filter((card) => {
+                        if (seen[card.id]) return false;
+                        seen[card.id] = true;
+                        return true;
+                    });
+
+                    finish(results.slice(0, ROW_SIZE), totalPages);
+                };
+
+                loadFromLampa(category.cub, (results) => {
+                    fromLampa = results;
+                    merge();
+                });
+
+                return loadCards(category, (results, pages) => {
+                    fromTmdb = results;
+                    totalPages = pages; // «Ещё» открывает подборку TMDB
+                    merge();
                 });
             }
 
